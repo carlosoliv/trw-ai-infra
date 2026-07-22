@@ -1,0 +1,64 @@
+# Copy this file to terraform.tfvars. This is the only file users need to edit.
+# Never put credentials, access tokens, private keys, or API keys in this file.
+
+project_id  = "REPLACE-WITH-YOUR-PROJECT-ID"
+region      = "us-central1"
+zone        = "us-central1-a"
+name_prefix = "app"
+
+# APIs from the reference stack beyond the core VM services. Remove services
+# your deployment does not use, or add other valid *.googleapis.com services.
+additional_services = [
+  "analyticshub.googleapis.com",
+  "bigquery.googleapis.com",
+  "bigqueryconnection.googleapis.com",
+  "bigquerydatapolicy.googleapis.com",
+  "bigquerydatatransfer.googleapis.com",
+  "bigquerymigration.googleapis.com",
+  "bigqueryreservation.googleapis.com",
+  "bigquerystorage.googleapis.com",
+  "cloudapis.googleapis.com",
+  "cloudasset.googleapis.com",
+  "cloudtrace.googleapis.com",
+  "dataform.googleapis.com",
+  "dataplex.googleapis.com",
+  "datastore.googleapis.com",
+  "drive.googleapis.com",
+  "geocoding-backend.googleapis.com",
+  "gmail.googleapis.com",
+  "oslogin.googleapis.com",
+  "places.googleapis.com",
+  "servicemanagement.googleapis.com",
+  "sheets.googleapis.com",
+  "sql-component.googleapis.com",
+  "storage-api.googleapis.com",
+  "storage-component.googleapis.com",
+  "storage.googleapis.com",
+  "telemetry.googleapis.com",
+]
+
+machine_type      = "n2-standard-2"
+boot_disk_size_gb = 10
+boot_disk_type    = "pd-balanced"
+
+# Use a public/custom image, or set boot_snapshot to a snapshot the deployer
+# can access. When boot_snapshot is not null, boot_image is ignored.
+boot_image    = "debian-cloud/debian-12"
+boot_snapshot = null
+
+subnet_cidr = "10.10.0.0/24"
+
+# Use your public IPv4 address with /32 to enable SSH, for example
+# ["198.51.100.10/32"]. Leave empty to disable public SSH.
+ssh_source_ranges = []
+
+web_source_ranges         = ["0.0.0.0/0"]
+application_port          = 8000
+application_source_ranges = ["0.0.0.0/0"]
+
+# Optional application bootstrap. Keep null for a plain Debian VM, or replace
+# with a short shell script using a Terraform heredoc.
+startup_script = null
+
+snapshot_start_time     = "04:00"
+snapshot_retention_days = 14
