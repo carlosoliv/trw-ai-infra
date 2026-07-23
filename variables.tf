@@ -29,7 +29,6 @@ variable "additional_services" {
     "drive.googleapis.com",
     "geocoding-backend.googleapis.com",
     "gmail.googleapis.com",
-    "oslogin.googleapis.com",
     "places.googleapis.com",
     "servicemanagement.googleapis.com",
     "sheets.googleapis.com",
@@ -69,6 +68,57 @@ variable "name_prefix" {
   validation {
     condition     = can(regex("^[a-z]([-a-z0-9]{0,18}[a-z0-9])?$", var.name_prefix))
     error_message = "name_prefix must be 1-20 lowercase letters, digits, or hyphens and start with a letter."
+  }
+}
+
+variable "n8n_domain" {
+  description = "Public DNS name that resolves to the VM external IP."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.n8n_domain))
+    error_message = "n8n_domain must be a lowercase fully qualified DNS name such as n8n.example.com."
+  }
+}
+
+variable "letsencrypt_email" {
+  description = "Email address used by Caddy for ACME certificate registration."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[^[:space:]@]+@[^[:space:]@]+\\.[^[:space:]@]+$", var.letsencrypt_email))
+    error_message = "letsencrypt_email must be a valid email address."
+  }
+}
+
+variable "timezone" {
+  description = "IANA timezone used by n8n."
+  type        = string
+  default     = "Europe/Dublin"
+
+  validation {
+    condition     = can(regex("^(UTC|[A-Za-z_+-]+/[A-Za-z0-9_+.-]+)$", var.timezone))
+    error_message = "timezone must be UTC or an IANA timezone such as Europe/Dublin."
+  }
+}
+
+variable "enable_iap_ssh" {
+  description = "Allow SSH through Google Cloud IAP for Ansible configuration."
+  type        = bool
+  default     = true
+}
+
+variable "ansible_operator_members" {
+  description = "Optional IAM members allowed to configure the VM through IAP and OS Login."
+  type        = set(string)
+  default     = []
+
+  validation {
+    condition = alltrue([
+      for member in var.ansible_operator_members :
+      can(regex("^(user|group|serviceAccount):\\S+$", member))
+    ])
+    error_message = "Each ansible_operator_members entry must use user:, group:, or serviceAccount: IAM syntax."
   }
 }
 
@@ -139,35 +189,6 @@ variable "web_source_ranges" {
     condition     = alltrue([for cidr in var.web_source_ranges : can(cidrnetmask(cidr))])
     error_message = "Every web_source_ranges entry must be a valid IPv4 CIDR."
   }
-}
-
-variable "application_port" {
-  description = "Public TCP application port."
-  type        = number
-  default     = 8000
-
-  validation {
-    condition     = var.application_port >= 1 && var.application_port <= 65535
-    error_message = "application_port must be between 1 and 65535."
-  }
-}
-
-variable "application_source_ranges" {
-  description = "CIDRs allowed to access application_port."
-  type        = list(string)
-  default     = ["0.0.0.0/0"]
-
-  validation {
-    condition     = alltrue([for cidr in var.application_source_ranges : can(cidrnetmask(cidr))])
-    error_message = "Every application_source_ranges entry must be a valid IPv4 CIDR."
-  }
-}
-
-variable "startup_script" {
-  description = "Optional startup script used to install or configure the application."
-  type        = string
-  default     = null
-  nullable    = true
 }
 
 variable "snapshot_start_time" {

@@ -6,6 +6,19 @@ region      = "us-central1"
 zone        = "us-central1-a"
 name_prefix = "app"
 
+n8n_domain       = "REPLACE-WITH-YOUR-N8N-DOMAIN"
+letsencrypt_email = "REPLACE-WITH-YOUR-EMAIL"
+timezone          = "Europe/Dublin"
+
+# Ansible connects over IAP and OS Login; no public SSH port is required.
+enable_iap_ssh = true
+
+# Optional: grant dedicated operators the minimum IAP, OS Login, and
+# encryption-key secret roles. The account applying Terraform may already have
+# access.
+# Example: ["user:operator@example.com"]
+ansible_operator_members = []
+
 # APIs from the reference stack beyond the core VM services. Remove services
 # your deployment does not use, or add other valid *.googleapis.com services.
 additional_services = [
@@ -26,7 +39,6 @@ additional_services = [
   "drive.googleapis.com",
   "geocoding-backend.googleapis.com",
   "gmail.googleapis.com",
-  "oslogin.googleapis.com",
   "places.googleapis.com",
   "servicemanagement.googleapis.com",
   "sheets.googleapis.com",
@@ -52,13 +64,7 @@ subnet_cidr = "10.10.0.0/24"
 # ["198.51.100.10/32"]. Leave empty to disable public SSH.
 ssh_source_ranges = []
 
-web_source_ranges         = ["0.0.0.0/0"]
-application_port          = 8000
-application_source_ranges = ["0.0.0.0/0"]
-
-# Optional application bootstrap. Keep null for a plain Debian VM, or replace
-# with a short shell script using a Terraform heredoc.
-startup_script = null
+web_source_ranges = ["0.0.0.0/0"]
 
 snapshot_start_time     = "04:00"
 snapshot_retention_days = 14

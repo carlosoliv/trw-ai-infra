@@ -1,9 +1,11 @@
 .DS_Store
 .terraform/
 .deploy/
+.ansible/
 *.tfstate
 *.tfstate.*
 *.tfplan
+*.retry
 terraform.tfvars
 crash.log
 crash.*.log

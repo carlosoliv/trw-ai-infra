@@ -1,51 +1,69 @@
-# Minimal Google Cloud VM infrastructure
+# n8n on Google Cloud with Terraform, Ansible, and Caddy
 
-A small, reusable Terraform project for deploying a production-shaped Compute Engine VM into an existing, billed Google Cloud project.
+A reusable deployment for running the latest n8n release on a Debian 12 Compute Engine VM.
 
-It creates only the infrastructure needed for a complete VM deployment:
+Terraform creates the cloud infrastructure. Ansible configures the operating system and deploys n8n with Docker Compose. Caddy obtains and renews the TLS certificate and proxies HTTPS traffic to n8n over a private Docker network.
+
+## What it creates
 
 - required Google Cloud APIs;
 - one custom VPC and subnet;
-- essential internal, web, application, and optional SSH firewall rules;
+- public HTTP, HTTPS, and HTTP/3 firewall access;
+- optional direct SSH and private SSH through Google Cloud IAP;
 - one reserved external IP;
-- one dedicated least-privilege VM service account;
-- one balanced persistent boot disk;
-- a daily snapshot policy;
-- one shielded Compute Engine VM; and
-- a compact OS Config policy that installs the Google Cloud Ops Agent on Debian 12.
+- one dedicated VM service account;
+- one balanced persistent boot disk with daily snapshots;
+- one Secret Manager secret container for the n8n encryption key;
+- one shielded Debian 12 VM with OS Login and the Ops Agent;
+- Docker Engine and Docker Compose;
+- the latest `docker.n8n.io/n8nio/n8n:latest` image; and
+- Caddy with automatic HTTPS.
 
-It deliberately does not create organizations, billing accounts, projects, API keys, or account-level IAM. Those are account-specific rather than application infrastructure.
+The application port is not exposed publicly. Caddy reaches n8n on port 5678 through a private Docker network.
+
+The project does not create an organization, billing account, Google Cloud project, domain, or DNS zone.
 
 ## Prerequisites
 
-- an existing Google Cloud project with billing enabled;
-- permission to enable APIs, manage project IAM, and create Compute resources;
-- Google Cloud CLI (`gcloud`); and
-- Terraform 1.5 or newer.
+- an existing billed Google Cloud project;
+- a domain or subdomain for n8n;
+- permission to enable APIs, manage project IAM, create Compute resources, and use Secret Manager;
+- Terraform 1.5 or newer;
+- Google Cloud CLI;
+- Python 3;
+- Ansible Core and `ansible-galaxy`; and
+- OpenSSL.
+
+Authenticate both Terraform and the Google Cloud CLI:
+
+```bash
+gcloud auth login
+gcloud auth application-default login
+```
+
+For automation, Application Default Credentials can instead come from `GOOGLE_APPLICATION_CREDENTIALS`. Keep service-account JSON files outside this repository.
 
 ## Configure
 
-Copy the single configuration template in the repository root:
+Copy the single root configuration template:
 
 ```bash
 cp terraform.tfvars.example terraform.tfvars
 ```
 
-Edit `terraform.tfvars`. At minimum, replace `project_id`. Every other user-adjustable value is in that same file.
+Edit `terraform.tfvars` and replace all placeholders. Important inputs include:
 
-The `additional_services` list contains every non-core API enabled by the reference stack, including BigQuery, Dataform, Dataplex, Datastore, Google Workspace, Maps, Storage, Trace, and Telemetry services. Terraform also always enables the foundational Compute Engine, IAM, Logging, Monitoring, OS Config, and Service Usage APIs. Remove optional entries you do not need or add other valid `*.googleapis.com` service names in this one list.
+- `project_id`;
+- `n8n_domain`;
+- `letsencrypt_email`;
+- `timezone`; and
+- optional `ansible_operator_members`.
 
-Do not put credentials, access tokens, private keys, or API keys in `terraform.tfvars`. Authenticate separately using one of:
+Never put passwords, API keys, access tokens, private keys, or `N8N_ENCRYPTION_KEY` in this file.
 
-```bash
-# Recommended for interactive use
-gcloud auth application-default login
+The `additional_services` list contains the non-core APIs enabled by the reference stack. Terraform always enables the APIs required by this deployment, including Compute Engine, IAP, IAM, Logging, Monitoring, OS Config, OS Login, Secret Manager, and Service Usage.
 
-# Supported for automation; keep the JSON file outside the repository
-export GOOGLE_APPLICATION_CREDENTIALS="/secure/path/deployer.json"
-```
-
-## Deploy
+## Deploy the infrastructure
 
 ```bash
 ./deploy.sh check
@@ -53,26 +71,88 @@ export GOOGLE_APPLICATION_CREDENTIALS="/secure/path/deployer.json"
 ./deploy.sh apply
 ```
 
-The apply step always creates a saved plan and requires typing `APPLY`. It never reads credentials from the variables file.
+The apply step creates a saved plan and requires typing `APPLY`.
 
-After deployment:
+After apply, retrieve the reserved IP:
 
 ```bash
-./deploy.sh output
+terraform output -raw external_ip
 ```
 
-## Application and disk contents
+## Configure DNS
 
-By default, this project creates a plain Debian 12 VM. Set `startup_script` in `terraform.tfvars` to install an application, or set `boot_snapshot` to a snapshot the authenticated deployer can access.
+Before running Ansible, create an `A` record:
 
-Snapshots and custom images may contain private application data. Never commit their contents or sensitive identifiers to a public repository.
+```text
+Name: your chosen n8n subdomain
+Value: the Terraform external_ip output
+```
 
-## Network access
+Ports 80 and 443 must reach the VM so Caddy can complete the ACME challenge. If using Cloudflare, initially select **DNS only** rather than proxied. `configure.sh` refuses to continue until the domain resolves directly to the reserved VM IP.
 
-- Public SSH is disabled until `ssh_source_ranges` contains one or more CIDRs. Prefer your public IP with `/32`.
-- HTTP, HTTPS, and `application_port` are public by default. Restrict their source ranges for private deployments.
-- RDP and broad all-protocol internet rules are not created.
+## Configure n8n
 
-## State
+```bash
+./configure.sh
+```
 
-Terraform state is local by default and ignored by Git. It can still contain infrastructure identifiers, so keep it encrypted and backed up. Teams should configure a secure remote backend before deployment.
+The configuration runner:
+
+1. reads the VM details from Terraform outputs;
+2. verifies DNS;
+3. creates the first n8n encryption-key secret version when none exists;
+4. connects using IAP and OS Login;
+5. installs the required Ansible collection;
+6. installs Docker and deploys n8n with Caddy; and
+7. verifies the public HTTPS endpoint.
+
+It never places the encryption key on the command line or in Terraform state. A temporary local variables file is created with owner-only permissions and deleted on exit. The VM copy is stored in `/opt/n8n/.env` with mode `0600`.
+
+Running `./configure.sh` again is safe. It always pulls `n8n:latest`, so rerunning it upgrades n8n when a newer image exists.
+
+## Why the encryption key matters
+
+n8n encrypts saved credentials in its database. A generated local key works on one persistent installation, but losing it during a rebuild or database restore makes those credentials unreadable.
+
+This deployment stores a stable key in Google Secret Manager and reuses it for future VM rebuilds. Back up access to that secret together with the n8n data.
+
+## Access and networking
+
+- HTTP and HTTPS are public for certificate issuance and application traffic.
+- Port 5678 is private to the Docker network.
+- IAP SSH is enabled by default from `35.235.240.0/20`.
+- Direct public SSH remains disabled while `ssh_source_ranges` is empty.
+- OS Login replaces project-wide metadata SSH keys.
+
+The account applying Terraform often already has enough access. For a dedicated operator, add an IAM member such as `user:operator@example.com` to `ansible_operator_members`. Terraform grants the IAP and OS Login project roles plus access and version-add permissions scoped only to this deployment's encryption-key secret.
+
+## Operations
+
+Reapply the desired configuration or update n8n:
+
+```bash
+./configure.sh
+```
+
+Connect to the VM:
+
+```bash
+terraform output -raw ssh_command
+```
+
+On the VM:
+
+```bash
+cd /opt/n8n
+sudo docker compose ps
+sudo docker compose logs -f n8n
+sudo docker compose logs -f caddy
+```
+
+## Data and recovery
+
+The n8n data and Caddy certificate state are Docker volumes on the persistent boot disk. The disk has a daily snapshot policy and is not automatically deleted with the VM.
+
+For important production workflows, additionally implement application-aware n8n/database backups. Disk snapshots alone do not guarantee a transaction-consistent database backup.
+
+Terraform state is local by default and ignored by Git. It still contains infrastructure identifiers, so store it securely or configure an encrypted remote backend for team use.

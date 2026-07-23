@@ -1,0 +1,65 @@
+---
+- name: Validate required n8n variables
+  ansible.builtin.assert:
+    that:
+      - n8n_domain | length > 3
+      - letsencrypt_email | length > 3
+      - n8n_timezone | length > 2
+      - n8n_encryption_key | length >= 32
+    fail_msg: "The n8n domain, certificate email, timezone, and encryption key are required."
+  no_log: true
+
+- name: Create the n8n application directory
+  ansible.builtin.file:
+    path: /opt/n8n
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the private n8n environment file
+  ansible.builtin.template:
+    src: env.j2
+    dest: /opt/n8n/.env
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Install the n8n and Caddy Compose definition
+  ansible.builtin.template:
+    src: compose.yml.j2
+    dest: /opt/n8n/compose.yml
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the Caddy reverse-proxy configuration
+  ansible.builtin.template:
+    src: Caddyfile.j2
+    dest: /opt/n8n/Caddyfile
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Pull the latest n8n image and start the stack
+  community.docker.docker_compose_v2:
+    project_src: /opt/n8n
+    state: present
+    pull: always
+    remove_orphans: true
+    wait: true
+    wait_timeout: 180
+
+- name: Wait for public HTTPS
+  ansible.builtin.uri:
+    url: "https://{{ n8n_domain }}/"
+    method: GET
+    status_code: 200
+    validate_certs: true
+  become: false
+  delegate_to: localhost
+  register: n8n_https
+  retries: 30
+  delay: 10
+  until: n8n_https.status == 200

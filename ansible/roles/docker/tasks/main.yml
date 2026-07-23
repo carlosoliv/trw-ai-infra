@@ -1,0 +1,44 @@
+---
+- name: Validate the supported operating system
+  ansible.builtin.assert:
+    that:
+      - ansible_distribution == "Debian"
+      - ansible_distribution_major_version == "12"
+    fail_msg: "This automation currently supports Debian 12."
+
+- name: Configure the Docker APT repository
+  ansible.builtin.deb822_repository:
+    name: docker
+    types:
+      - deb
+    uris:
+      - https://download.docker.com/linux/debian
+    suites:
+      - "{{ ansible_distribution_release }}"
+    components:
+      - stable
+    architectures:
+      - "{{ docker_architectures.get(ansible_architecture, ansible_architecture) }}"
+    signed_by: https://download.docker.com/linux/debian/gpg
+    state: present
+  vars:
+    docker_architectures:
+      x86_64: amd64
+      aarch64: arm64
+
+- name: Install Docker Engine and Docker Compose
+  ansible.builtin.apt:
+    name:
+      - containerd.io
+      - docker-buildx-plugin
+      - docker-ce
+      - docker-ce-cli
+      - docker-compose-plugin
+    state: present
+    update_cache: true
+
+- name: Enable and start Docker
+  ansible.builtin.service:
+    name: docker
+    enabled: true
+    state: started

@@ -1,0 +1,10 @@
+---
+- name: Configure the n8n application VM
+  hosts: n8n
+  become: true
+  gather_facts: true
+
+  roles:
+    - role: base
+    - role: docker
+    - role: n8n

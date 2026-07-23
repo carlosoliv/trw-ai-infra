@@ -22,9 +22,12 @@ locals {
   core_services = toset([
     "compute.googleapis.com",
     "iam.googleapis.com",
+    "iap.googleapis.com",
     "logging.googleapis.com",
     "monitoring.googleapis.com",
     "osconfig.googleapis.com",
+    "oslogin.googleapis.com",
+    "secretmanager.googleapis.com",
     "serviceusage.googleapis.com",
   ])
 
@@ -36,6 +39,33 @@ locals {
     "roles/osconfig.serviceAgent",
     "roles/stackdriver.resourceMetadata.writer",
   ])
+
+  ansible_operator_roles = toset([
+    "roles/compute.osAdminLogin",
+    "roles/compute.viewer",
+    "roles/iap.tunnelResourceAccessor",
+  ])
+
+  ansible_secret_roles = toset([
+    "roles/secretmanager.secretAccessor",
+    "roles/secretmanager.secretVersionAdder",
+  ])
+
+  ansible_operator_bindings = {
+    for binding in setproduct(var.ansible_operator_members, local.ansible_operator_roles) :
+    "${binding[0]}|${binding[1]}" => {
+      member = binding[0]
+      role   = binding[1]
+    }
+  }
+
+  ansible_secret_bindings = {
+    for binding in setproduct(var.ansible_operator_members, local.ansible_secret_roles) :
+    "${binding[0]}|${binding[1]}" => {
+      member = binding[0]
+      role   = binding[1]
+    }
+  }
 }
 
 resource "google_project_service" "required" {
@@ -97,19 +127,10 @@ resource "google_compute_firewall" "web" {
     protocol = "tcp"
     ports    = ["80", "443"]
   }
-}
-
-resource "google_compute_firewall" "application" {
-  project       = var.project_id
-  name          = "${var.name_prefix}-allow-application"
-  network       = google_compute_network.main.id
-  direction     = "INGRESS"
-  source_ranges = var.application_source_ranges
-  target_tags   = [local.vm_tag]
 
   allow {
-    protocol = "tcp"
-    ports    = [tostring(var.application_port)]
+    protocol = "udp"
+    ports    = ["443"]
   }
 }
 
@@ -121,6 +142,22 @@ resource "google_compute_firewall" "ssh" {
   network       = google_compute_network.main.id
   direction     = "INGRESS"
   source_ranges = var.ssh_source_ranges
+  target_tags   = [local.vm_tag]
+
+  allow {
+    protocol = "tcp"
+    ports    = ["22"]
+  }
+}
+
+resource "google_compute_firewall" "iap_ssh" {
+  count = var.enable_iap_ssh ? 1 : 0
+
+  project       = var.project_id
+  name          = "${var.name_prefix}-allow-iap-ssh"
+  network       = google_compute_network.main.id
+  direction     = "INGRESS"
+  source_ranges = ["35.235.240.0/20"]
   target_tags   = [local.vm_tag]
 
   allow {
@@ -153,6 +190,38 @@ resource "google_project_iam_member" "vm" {
   project = var.project_id
   role    = each.value
   member  = "serviceAccount:${google_service_account.vm.email}"
+}
+
+resource "google_project_iam_member" "ansible_operator" {
+  for_each = local.ansible_operator_bindings
+
+  project = var.project_id
+  role    = each.value.role
+  member  = each.value.member
+}
+
+resource "google_secret_manager_secret" "n8n_encryption_key" {
+  project   = var.project_id
+  secret_id = "${var.name_prefix}-n8n-encryption-key"
+
+  replication {
+    auto {}
+  }
+
+  labels = {
+    managed-by = "terraform"
+  }
+
+  depends_on = [google_project_service.required["secretmanager.googleapis.com"]]
+}
+
+resource "google_secret_manager_secret_iam_member" "ansible_operator" {
+  for_each = local.ansible_secret_bindings
+
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.n8n_encryption_key.secret_id
+  role      = each.value.role
+  member    = each.value.member
 }
 
 resource "google_compute_resource_policy" "daily_snapshot" {
@@ -301,9 +370,8 @@ resource "google_compute_instance" "vm" {
 
   metadata = {
     enable-osconfig = "TRUE"
+    enable-oslogin  = "TRUE"
   }
-
-  metadata_startup_script = var.startup_script
 
   scheduling {
     automatic_restart   = true
