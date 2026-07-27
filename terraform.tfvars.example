@@ -10,6 +10,21 @@ n8n_domain       = "REPLACE-WITH-YOUR-N8N-DOMAIN"
 letsencrypt_email = "REPLACE-WITH-YOUR-EMAIL"
 timezone          = "Europe/Dublin"
 
+# Null creates a globally unique name from project_id and name_prefix.
+storage_bucket_name          = null
+storage_bucket_location      = "US"
+storage_bucket_storage_class = "STANDARD"
+
+# WARNING: true makes every object readable by anyone on the internet, matching
+# the reference infrastructure. Set false unless public object URLs are needed.
+storage_bucket_public_read                   = true
+storage_bucket_soft_delete_retention_seconds = 604800
+
+# WARNING: roles/owner matches the reference infrastructure but grants this
+# external automation identity complete project control. Replace it with the
+# smallest roles the integration actually needs whenever possible.
+automation_service_account_roles = ["roles/owner"]
+
 # Ansible connects over IAP and OS Login; no public SSH port is required.
 enable_iap_ssh = true
 
@@ -22,6 +37,7 @@ ansible_operator_members = []
 # APIs from the reference stack beyond the core VM services. Remove services
 # your deployment does not use, or add other valid *.googleapis.com services.
 additional_services = [
+  "aiplatform.googleapis.com",
   "analyticshub.googleapis.com",
   "bigquery.googleapis.com",
   "bigqueryconnection.googleapis.com",
@@ -47,10 +63,11 @@ additional_services = [
   "storage-component.googleapis.com",
   "storage.googleapis.com",
   "telemetry.googleapis.com",
+  "visionai.googleapis.com",
 ]
 
-machine_type      = "n2-standard-2"
-boot_disk_size_gb = 10
+machine_type      = "e2-medium"
+boot_disk_size_gb = 100
 boot_disk_type    = "pd-balanced"
 
 # Use a public/custom image, or set boot_snapshot to a snapshot the deployer
@@ -65,6 +82,11 @@ subnet_cidr = "10.10.0.0/24"
 ssh_source_ranges = []
 
 web_source_ranges = ["0.0.0.0/0"]
+
+# Ansible installs the screenshot API. Use [] to keep TCP/3333 closed to the
+# internet, or restrict access to the n8n VM and other trusted CIDRs.
+screenshot_api_port          = 3333
+screenshot_api_source_ranges = ["0.0.0.0/0"]
 
 snapshot_start_time     = "04:00"
 snapshot_retention_days = 14

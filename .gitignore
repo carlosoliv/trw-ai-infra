@@ -9,3 +9,15 @@
 terraform.tfvars
 crash.log
 crash.*.log
+
+# Legacy local discovery exports can contain project, organization, account, and
+# IAM identifiers. They are intentionally never part of the public template.
+/inventory/
+/terraform/
+/config/
+/scripts/
+/INVENTORY.md
+/SNAPSHOT.md
+/VALIDATION.md
+/DEPLOYMENT.md
+/* (1)*

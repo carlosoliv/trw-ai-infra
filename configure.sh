@@ -38,6 +38,8 @@ LETSENCRYPT_EMAIL="$(terraform_output letsencrypt_email)"
 N8N_TIMEZONE="$(terraform_output timezone)"
 SECRET_ID="$(terraform_output n8n_encryption_key_secret_id)"
 IAP_SSH_ENABLED="$(terraform_output iap_ssh_enabled)"
+STORAGE_BUCKET_NAME="$(terraform_output storage_bucket_name)"
+SCREENSHOT_API_PORT="$(terraform_output screenshot_api_port)"
 
 [[ "$IAP_SSH_ENABLED" == "true" ]] ||
   fail "enable_iap_ssh must be true to use configure.sh"
@@ -128,6 +130,8 @@ n8n_domain: "${N8N_DOMAIN}"
 letsencrypt_email: "${LETSENCRYPT_EMAIL}"
 n8n_timezone: "${N8N_TIMEZONE}"
 n8n_encryption_key: "$(tr -d '\r\n' <"$KEY_FILE")"
+storage_bucket_name: "${STORAGE_BUCKET_NAME}"
+screenshot_api_port: ${SCREENSHOT_API_PORT}
 EOF
 
 ansible-galaxy collection install \
@@ -140,3 +144,4 @@ ANSIBLE_CONFIG="$ROOT_DIR/ansible/ansible.cfg" \
   --extra-vars "@$VARS_FILE"
 
 echo "n8n is configured at https://$N8N_DOMAIN"
+echo "Screenshot API is configured at http://$EXTERNAL_IP:$SCREENSHOT_API_PORT/screenshot"

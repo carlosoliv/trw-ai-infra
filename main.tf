@@ -16,8 +16,13 @@ provider "google" {
 }
 
 locals {
-  vm_name = "${var.name_prefix}-vm"
-  vm_tag  = "${var.name_prefix}-vm"
+  vm_name            = "${var.name_prefix}-vm"
+  vm_tag             = "${var.name_prefix}-vm"
+  screenshot_api_tag = "${var.name_prefix}-screenshot-api"
+  storage_bucket_name = coalesce(
+    var.storage_bucket_name,
+    "${var.project_id}-${var.name_prefix}-automation",
+  )
 
   core_services = toset([
     "compute.googleapis.com",
@@ -29,6 +34,7 @@ locals {
     "oslogin.googleapis.com",
     "secretmanager.googleapis.com",
     "serviceusage.googleapis.com",
+    "storage.googleapis.com",
   ])
 
   required_services = setunion(local.core_services, var.additional_services)
@@ -38,6 +44,7 @@ locals {
     "roles/monitoring.metricWriter",
     "roles/osconfig.serviceAgent",
     "roles/stackdriver.resourceMetadata.writer",
+    "roles/storage.objectAdmin",
   ])
 
   ansible_operator_roles = toset([
@@ -74,6 +81,39 @@ resource "google_project_service" "required" {
   project            = var.project_id
   service            = each.value
   disable_on_destroy = false
+}
+
+resource "google_storage_bucket" "automation" {
+  project                     = var.project_id
+  name                        = local.storage_bucket_name
+  location                    = var.storage_bucket_location
+  storage_class               = var.storage_bucket_storage_class
+  force_destroy               = false
+  public_access_prevention    = "inherited"
+  uniform_bucket_level_access = true
+  rpo                         = "DEFAULT"
+
+  versioning {
+    enabled = false
+  }
+
+  dynamic "soft_delete_policy" {
+    for_each = var.storage_bucket_soft_delete_retention_seconds == 0 ? [] : [1]
+
+    content {
+      retention_duration_seconds = var.storage_bucket_soft_delete_retention_seconds
+    }
+  }
+
+  depends_on = [google_project_service.required["storage.googleapis.com"]]
+}
+
+resource "google_storage_bucket_iam_member" "public_read" {
+  count = var.storage_bucket_public_read ? 1 : 0
+
+  bucket = google_storage_bucket.automation.name
+  role   = "roles/storage.objectViewer"
+  member = "allUsers"
 }
 
 resource "google_compute_network" "main" {
@@ -134,6 +174,22 @@ resource "google_compute_firewall" "web" {
   }
 }
 
+resource "google_compute_firewall" "screenshot_api" {
+  count = length(var.screenshot_api_source_ranges) == 0 ? 0 : 1
+
+  project       = var.project_id
+  name          = "${var.name_prefix}-allow-screenshot-api"
+  network       = google_compute_network.main.id
+  direction     = "INGRESS"
+  source_ranges = var.screenshot_api_source_ranges
+  target_tags   = [local.screenshot_api_tag]
+
+  allow {
+    protocol = "tcp"
+    ports    = [tostring(var.screenshot_api_port)]
+  }
+}
+
 resource "google_compute_firewall" "ssh" {
   count = length(var.ssh_source_ranges) == 0 ? 0 : 1
 
@@ -179,7 +235,15 @@ resource "google_compute_address" "vm" {
 resource "google_service_account" "vm" {
   project      = var.project_id
   account_id   = "${var.name_prefix}-vm"
-  display_name = "${var.name_prefix} VM service account"
+  display_name = "${var.name_prefix} VM and screenshot service account"
+
+  depends_on = [google_project_service.required["iam.googleapis.com"]]
+}
+
+resource "google_service_account" "automation" {
+  project      = var.project_id
+  account_id   = substr("${var.name_prefix}-automation", 0, 30)
+  display_name = "${var.name_prefix} external automation service account"
 
   depends_on = [google_project_service.required["iam.googleapis.com"]]
 }
@@ -190,6 +254,14 @@ resource "google_project_iam_member" "vm" {
   project = var.project_id
   role    = each.value
   member  = "serviceAccount:${google_service_account.vm.email}"
+}
+
+resource "google_project_iam_member" "automation" {
+  for_each = var.automation_service_account_roles
+
+  project = var.project_id
+  role    = each.value
+  member  = "serviceAccount:${google_service_account.automation.email}"
 }
 
 resource "google_project_iam_member" "ansible_operator" {
@@ -350,7 +422,7 @@ resource "google_compute_instance" "vm" {
     ops-agent-policy = var.name_prefix
   }
 
-  tags = [local.vm_tag]
+  tags = [local.vm_tag, local.screenshot_api_tag]
 
   boot_disk {
     source      = google_compute_disk.boot.id

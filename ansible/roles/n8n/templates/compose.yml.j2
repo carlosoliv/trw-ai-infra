@@ -21,6 +21,39 @@ services:
     networks:
       - application
 
+  screenshot-api:
+    build:
+      context: /opt/screenshot-api
+    restart: unless-stopped
+    environment:
+      BUCKET_NAME: ${STORAGE_BUCKET_NAME}
+      CHROMIUM_PATH: /usr/bin/chromium
+      HOME: /tmp
+      XDG_CACHE_HOME: /tmp/.cache
+      XDG_CONFIG_HOME: /tmp/.config
+    ports:
+      - "${SCREENSHOT_API_PORT}:3333"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=1g,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3333/health', timeout=5)"
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+    networks:
+      - application
+
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped

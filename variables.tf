@@ -12,6 +12,7 @@ variable "additional_services" {
   description = "Additional Google Cloud APIs enabled alongside the core VM services."
   type        = set(string)
   default = [
+    "aiplatform.googleapis.com",
     "analyticshub.googleapis.com",
     "bigquery.googleapis.com",
     "bigqueryconnection.googleapis.com",
@@ -37,6 +38,7 @@ variable "additional_services" {
     "storage-component.googleapis.com",
     "storage.googleapis.com",
     "telemetry.googleapis.com",
+    "visionai.googleapis.com",
   ]
 
   validation {
@@ -45,6 +47,70 @@ variable "additional_services" {
       can(regex("^[a-z0-9-]+(\\.[a-z0-9-]+)*\\.googleapis\\.com$", service))
     ])
     error_message = "Every additional_services entry must be a valid googleapis.com service name."
+  }
+}
+
+variable "storage_bucket_name" {
+  description = "Globally unique automation bucket name. Null derives one from project_id and name_prefix."
+  type        = string
+  default     = null
+  nullable    = true
+
+  validation {
+    condition = (
+      var.storage_bucket_name == null ||
+      can(regex("^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$", var.storage_bucket_name))
+    )
+    error_message = "storage_bucket_name must be null or a valid 3-63 character Cloud Storage bucket name."
+  }
+}
+
+variable "storage_bucket_location" {
+  description = "Cloud Storage bucket location."
+  type        = string
+  default     = "US"
+}
+
+variable "storage_bucket_storage_class" {
+  description = "Default Cloud Storage class."
+  type        = string
+  default     = "STANDARD"
+}
+
+variable "storage_bucket_public_read" {
+  description = "Grant allUsers permission to read every object in the automation bucket."
+  type        = bool
+  default     = true
+}
+
+variable "storage_bucket_soft_delete_retention_seconds" {
+  description = "Soft-delete retention in seconds. Use 0 to omit the policy."
+  type        = number
+  default     = 604800
+
+  validation {
+    condition = (
+      var.storage_bucket_soft_delete_retention_seconds == 0 ||
+      (
+        var.storage_bucket_soft_delete_retention_seconds >= 604800 &&
+        var.storage_bucket_soft_delete_retention_seconds <= 7776000
+      )
+    )
+    error_message = "Soft-delete retention must be 0 or between 604800 (7 days) and 7776000 (90 days)."
+  }
+}
+
+variable "automation_service_account_roles" {
+  description = "Project IAM roles granted to the external automation service account."
+  type        = set(string)
+  default     = ["roles/owner"]
+
+  validation {
+    condition = alltrue([
+      for role in var.automation_service_account_roles :
+      can(regex("^roles/[A-Za-z0-9_.]+$", role))
+    ])
+    error_message = "Every automation_service_account_roles entry must be a predefined roles/... IAM role."
   }
 }
 
@@ -125,13 +191,13 @@ variable "ansible_operator_members" {
 variable "machine_type" {
   description = "Compute Engine machine type."
   type        = string
-  default     = "n2-standard-2"
+  default     = "e2-medium"
 }
 
 variable "boot_disk_size_gb" {
   description = "Boot disk size in GB."
   type        = number
-  default     = 10
+  default     = 100
 
   validation {
     condition     = var.boot_disk_size_gb >= 10
@@ -188,6 +254,28 @@ variable "web_source_ranges" {
   validation {
     condition     = alltrue([for cidr in var.web_source_ranges : can(cidrnetmask(cidr))])
     error_message = "Every web_source_ranges entry must be a valid IPv4 CIDR."
+  }
+}
+
+variable "screenshot_api_port" {
+  description = "Public TCP port used by the Ansible-managed screenshot API."
+  type        = number
+  default     = 3333
+
+  validation {
+    condition     = var.screenshot_api_port >= 1 && var.screenshot_api_port <= 65535
+    error_message = "screenshot_api_port must be between 1 and 65535."
+  }
+}
+
+variable "screenshot_api_source_ranges" {
+  description = "CIDRs allowed to access the screenshot API. Leave empty to keep the port closed."
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
+
+  validation {
+    condition     = alltrue([for cidr in var.screenshot_api_source_ranges : can(cidrnetmask(cidr))])
+    error_message = "Every screenshot_api_source_ranges entry must be a valid IPv4 CIDR."
   }
 }
 

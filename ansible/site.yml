@@ -7,4 +7,5 @@
   roles:
     - role: base
     - role: docker
+    - role: screenshot_api
     - role: n8n

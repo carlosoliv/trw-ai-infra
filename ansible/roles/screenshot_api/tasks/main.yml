@@ -1,0 +1,40 @@
+---
+- name: Validate required screenshot API variables
+  ansible.builtin.assert:
+    that:
+      - storage_bucket_name | length >= 3
+      - screenshot_api_port | int >= 1
+      - screenshot_api_port | int <= 65535
+    fail_msg: "The storage bucket name and a valid screenshot API port are required."
+
+- name: Create the screenshot API build directory
+  ansible.builtin.file:
+    path: /opt/screenshot-api
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the screenshot API source
+  ansible.builtin.template:
+    src: app.py.j2
+    dest: /opt/screenshot-api/app.py
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the screenshot API Python requirements
+  ansible.builtin.template:
+    src: requirements.txt.j2
+    dest: /opt/screenshot-api/requirements.txt
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the screenshot API container definition
+  ansible.builtin.template:
+    src: Dockerfile.j2
+    dest: /opt/screenshot-api/Dockerfile
+    owner: root
+    group: root
+    mode: "0644"

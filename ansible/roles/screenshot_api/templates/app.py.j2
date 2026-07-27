@@ -1,0 +1,156 @@
+import asyncio
+import ipaddress
+import os
+import socket
+import uuid
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from fastapi import FastAPI
+from google.cloud import storage
+from playwright.async_api import Browser, Page, Route, async_playwright
+from pydantic import AnyHttpUrl, BaseModel, Field
+
+BUCKET_NAME = os.environ["BUCKET_NAME"]
+CHROMIUM_PATH = os.environ.get("CHROMIUM_PATH", "/usr/bin/chromium")
+DESKTOP = {"width": 1440, "height": 900}
+MOBILE = {"width": 390, "height": 844}
+MAX_CONCURRENT_REQUESTS = 2
+NAVIGATION_TIMEOUT_MS = 45_000
+RENDER_DELAY_MS = 5_000
+
+app = FastAPI(title="Screenshot API", docs_url=None, redoc_url=None)
+storage_client = storage.Client()
+bucket = storage_client.bucket(BUCKET_NAME)
+request_slots = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
+
+
+class ScreenshotRequest(BaseModel):
+    urls: list[AnyHttpUrl] = Field(min_length=1, max_length=10)
+
+
+async def assert_public_url(url: str) -> None:
+    parsed = urlsplit(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("Only public HTTP and HTTPS URLs are allowed")
+    if parsed.username or parsed.password:
+        raise ValueError("URLs containing credentials are not allowed")
+
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    address_info = await asyncio.to_thread(
+        socket.getaddrinfo,
+        parsed.hostname,
+        port,
+        type=socket.SOCK_STREAM,
+    )
+    if not address_info:
+        raise ValueError("The URL hostname did not resolve")
+
+    for item in address_info:
+        address = ipaddress.ip_address(item[4][0])
+        if not address.is_global:
+            raise ValueError("Private, local, reserved, and metadata addresses are blocked")
+
+
+async def protect_route(route: Route) -> None:
+    request_url = route.request.url
+    if request_url.startswith(("about:", "blob:", "data:")):
+        await route.continue_()
+        return
+
+    try:
+        await assert_public_url(request_url)
+    except (OSError, ValueError):
+        await route.abort("blockedbyclient")
+        return
+
+    await route.continue_()
+
+
+async def capture_page(
+    browser: Browser,
+    url: str,
+    viewport: dict[str, int],
+    output_path: Path,
+    *,
+    is_mobile: bool = False,
+) -> None:
+    page: Page = await browser.new_page(viewport=viewport, is_mobile=is_mobile)
+    await page.route("**/*", protect_route)
+    try:
+        await page.goto(
+            url,
+            wait_until="networkidle",
+            timeout=NAVIGATION_TIMEOUT_MS,
+        )
+        await page.wait_for_timeout(RENDER_DELAY_MS)
+        await page.screenshot(path=str(output_path), full_page=True)
+    finally:
+        await page.close()
+
+
+async def upload_to_gcs(file_path: Path) -> str:
+    blob = bucket.blob(file_path.name)
+    await asyncio.to_thread(
+        blob.upload_from_filename,
+        str(file_path),
+        content_type="image/png",
+    )
+    file_path.unlink(missing_ok=True)
+    return f"https://storage.googleapis.com/{BUCKET_NAME}/{file_path.name}"
+
+
+async def capture(urls: list[AnyHttpUrl]) -> list[dict[str, str]]:
+    results: list[dict[str, str]] = []
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(
+            headless=True,
+            executable_path=CHROMIUM_PATH,
+            args=[
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+                "--disable-gpu",
+            ],
+        )
+        try:
+            for requested_url in urls:
+                url = str(requested_url)
+                await assert_public_url(url)
+                page_id = uuid.uuid4().hex[:8]
+                desktop_path = Path(f"/tmp/{page_id}-desktop.png")
+                mobile_path = Path(f"/tmp/{page_id}-mobile.png")
+
+                try:
+                    await capture_page(browser, url, DESKTOP, desktop_path)
+                    await capture_page(
+                        browser,
+                        url,
+                        MOBILE,
+                        mobile_path,
+                        is_mobile=True,
+                    )
+                    results.append(
+                        {
+                            "url": url,
+                            "desktop": await upload_to_gcs(desktop_path),
+                            "mobile": await upload_to_gcs(mobile_path),
+                        }
+                    )
+                finally:
+                    desktop_path.unlink(missing_ok=True)
+                    mobile_path.unlink(missing_ok=True)
+        finally:
+            await browser.close()
+
+    return results
+
+
+@app.get("/health")
+async def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.post("/screenshot")
+async def screenshot(request: ScreenshotRequest) -> dict[str, object]:
+    async with request_slots:
+        return {"results": await capture(request.urls)}

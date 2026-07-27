@@ -14,6 +14,30 @@ output "external_ip" {
   value = google_compute_address.vm.address
 }
 
+output "storage_bucket_name" {
+  value = google_storage_bucket.automation.name
+}
+
+output "storage_bucket_url" {
+  value = google_storage_bucket.automation.url
+}
+
+output "screenshot_api_port" {
+  value = var.screenshot_api_port
+}
+
+output "screenshot_api_url" {
+  value = "http://${google_compute_address.vm.address}:${var.screenshot_api_port}/screenshot"
+}
+
+output "vm_service_account_email" {
+  value = google_service_account.vm.email
+}
+
+output "automation_service_account_email" {
+  value = google_service_account.automation.email
+}
+
 output "n8n_domain" {
   value = var.n8n_domain
 }

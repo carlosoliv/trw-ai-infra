@@ -1,25 +1,29 @@
 # n8n on Google Cloud with Terraform, Ansible, and Caddy
 
-A reusable deployment for running the latest n8n release on a Debian 12 Compute Engine VM.
+A reusable deployment for running the latest n8n release and a Playwright screenshot service on a Debian 12 Compute Engine VM.
 
-Terraform creates the cloud infrastructure. Ansible configures the operating system and deploys n8n with Docker Compose. Caddy obtains and renews the TLS certificate and proxies HTTPS traffic to n8n over a private Docker network.
+Terraform creates the cloud infrastructure. Ansible configures the operating system and deploys n8n, the screenshot API, and Caddy with Docker Compose. Caddy obtains and renews the TLS certificate and proxies HTTPS traffic to n8n over a private Docker network.
 
 ## What it creates
 
 - required Google Cloud APIs;
 - one custom VPC and subnet;
 - public HTTP, HTTPS, and HTTP/3 firewall access;
+- configurable public TCP/3333 access for the screenshot API;
 - optional direct SSH and private SSH through Google Cloud IAP;
 - one reserved external IP;
-- one dedicated VM service account;
+- one public-read Cloud Storage automation bucket with seven-day soft delete;
+- one dedicated VM service account with storage object-admin access;
+- one external automation service account with configurable project roles;
 - one balanced persistent boot disk with daily snapshots;
 - one Secret Manager secret container for the n8n encryption key;
 - one shielded Debian 12 VM with OS Login and the Ops Agent;
 - Docker Engine and Docker Compose;
-- the latest `docker.n8n.io/n8nio/n8n:latest` image; and
+- the latest `docker.n8n.io/n8nio/n8n:latest` image;
+- a FastAPI, Playwright, and Chromium service that captures desktop and mobile screenshots; and
 - Caddy with automatic HTTPS.
 
-The application port is not exposed publicly. Caddy reaches n8n on port 5678 through a private Docker network.
+n8n port 5678 is not exposed publicly. Caddy reaches n8n through a private Docker network. The screenshot service is also reachable from n8n at `http://screenshot-api:3333`, while optional direct access uses the configured external port.
 
 The project does not create an organization, billing account, Google Cloud project, domain, or DNS zone.
 
@@ -57,11 +61,21 @@ Edit `terraform.tfvars` and replace all placeholders. Important inputs include:
 - `n8n_domain`;
 - `letsencrypt_email`;
 - `timezone`; and
+- storage bucket visibility and retention;
+- external automation service-account roles;
+- screenshot API network access; and
 - optional `ansible_operator_members`.
 
 Never put passwords, API keys, access tokens, private keys, or `N8N_ENCRYPTION_KEY` in this file.
 
-The `additional_services` list contains the non-core APIs enabled by the reference stack. Terraform always enables the APIs required by this deployment, including Compute Engine, IAP, IAM, Logging, Monitoring, OS Config, OS Login, Secret Manager, and Service Usage.
+The `additional_services` list contains the non-core APIs enabled by the reference stack, including Vertex AI and Vision AI. Terraform always enables the APIs required by this deployment, including Compute Engine, IAP, IAM, Logging, Monitoring, OS Config, OS Login, Secret Manager, Service Usage, and Cloud Storage.
+
+The reference infrastructure has two intentionally broad settings:
+
+- `storage_bucket_public_read = true` lets anyone on the internet read every object in the bucket.
+- `automation_service_account_roles = ["roles/owner"]` gives the external automation identity complete project control.
+
+They are preserved in the example for reproducibility. For a real deployment, make the bucket private and replace `roles/owner` with the smallest roles the integration actually needs whenever possible.
 
 ## Deploy the infrastructure
 
@@ -78,6 +92,25 @@ After apply, retrieve the reserved IP:
 ```bash
 terraform output -raw external_ip
 ```
+
+The automation bucket name defaults to `<project_id>-<name_prefix>-automation`, avoiding a personal or fixed bucket name while remaining globally unique in normal use. Override `storage_bucket_name` in `terraform.tfvars` if that generated name is unavailable.
+
+## Service-account credentials
+
+Terraform creates the two user-managed service accounts and their IAM assignments, but deliberately does not create or store a private service-account key. Existing private key material cannot be downloaded from Google Cloud again, and generating a new key through Terraform would copy that credential into Terraform state.
+
+The VM uses its attached service account through Application Default Credentials and needs no JSON key.
+
+For an external system, prefer service-account impersonation or Workload Identity Federation. If the external system can only accept a JSON key, create a new one explicitly after deployment and write it directly to a secure path outside this repository:
+
+```bash
+umask 077
+gcloud iam service-accounts keys create /secure/path/automation-key.json \
+  --iam-account="$(terraform output -raw automation_service_account_email)" \
+  --project="$(terraform output -raw project_id)"
+```
+
+Treat that file as a password, rotate it, and never commit it. If an organization policy blocks key creation, do not disable the policy casually; use a keyless authentication method or involve the organization administrator.
 
 ## Configure DNS
 
@@ -103,12 +136,14 @@ The configuration runner:
 3. creates the first n8n encryption-key secret version when none exists;
 4. connects using IAP and OS Login;
 5. installs the required Ansible collection;
-6. installs Docker and deploys n8n with Caddy; and
-7. verifies the public HTTPS endpoint.
+6. installs Docker and builds the Chromium screenshot API image;
+7. deploys n8n, the screenshot API, and Caddy;
+8. verifies the screenshot API health endpoint; and
+9. verifies the public n8n HTTPS endpoint.
 
 It never places the encryption key on the command line or in Terraform state. A temporary local variables file is created with owner-only permissions and deleted on exit. The VM copy is stored in `/opt/n8n/.env` with mode `0600`.
 
-Running `./configure.sh` again is safe. It always pulls `n8n:latest`, so rerunning it upgrades n8n when a newer image exists.
+Running `./configure.sh` again is safe. It always pulls `n8n:latest`, rebuilds the screenshot API image from the repository-managed source, and reconciles the full Compose stack.
 
 ## Why the encryption key matters
 
@@ -120,11 +155,46 @@ This deployment stores a stable key in Google Secret Manager and reuses it for f
 
 - HTTP and HTTPS are public for certificate issuance and application traffic.
 - Port 5678 is private to the Docker network.
+- TCP/3333 exposes the screenshot API without application-level authentication, matching the reference system. Set `screenshot_api_source_ranges = []` to keep it private to Docker, or restrict it to trusted CIDRs.
 - IAP SSH is enabled by default from `35.235.240.0/20`.
 - Direct public SSH remains disabled while `ssh_source_ranges` is empty.
 - OS Login replaces project-wide metadata SSH keys.
 
 The account applying Terraform often already has enough access. For a dedicated operator, add an IAM member such as `user:operator@example.com` to `ansible_operator_members`. Terraform grants the IAP and OS Login project roles plus access and version-add permissions scoped only to this deployment's encryption-key secret.
+
+## Screenshot API
+
+The screenshot API accepts one to ten public HTTP or HTTPS URLs. For each URL, it captures a 1440×900 desktop rendering and a 390×844 mobile rendering, uploads both PNG files to the automation bucket, removes the VM-local temporary files, and returns their Cloud Storage URLs.
+
+From an n8n HTTP Request node, use the private Compose address:
+
+```text
+POST http://screenshot-api:3333/screenshot
+Content-Type: application/json
+```
+
+Request body:
+
+```json
+{
+  "urls": [
+    "https://example.com"
+  ]
+}
+```
+
+To test through the external firewall:
+
+```bash
+curl --fail-with-body \
+  --request POST "$(terraform output -raw screenshot_api_url)" \
+  --header "Content-Type: application/json" \
+  --data '{"urls":["https://example.com"]}'
+```
+
+The service uses the VM-attached Google service account through Application Default Credentials; it does not need a JSON key. Private, loopback, link-local, reserved, and metadata-server destinations are blocked to reduce SSRF risk. Requests are capped at ten URLs and two concurrent capture jobs.
+
+The returned `storage.googleapis.com` links are directly viewable only while `storage_bucket_public_read = true`. If the bucket is private, callers need authenticated object access or a separate signed-URL implementation.
 
 ## Operations
 
@@ -146,12 +216,15 @@ On the VM:
 cd /opt/n8n
 sudo docker compose ps
 sudo docker compose logs -f n8n
+sudo docker compose logs -f screenshot-api
 sudo docker compose logs -f caddy
 ```
 
 ## Data and recovery
 
 The n8n data and Caddy certificate state are Docker volumes on the persistent boot disk. The disk has a daily snapshot policy and is not automatically deleted with the VM.
+
+Deleted bucket objects remain recoverable through Cloud Storage soft delete for seven days by default. Soft delete is not a backup; use object versioning or a separate backup location when object history matters.
 
 For important production workflows, additionally implement application-aware n8n/database backups. Disk snapshots alone do not guarantee a transaction-consistent database backup.
 
