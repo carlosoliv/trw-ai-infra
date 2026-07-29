@@ -40,6 +40,8 @@ SECRET_ID="$(terraform_output n8n_encryption_key_secret_id)"
 IAP_SSH_ENABLED="$(terraform_output iap_ssh_enabled)"
 STORAGE_BUCKET_NAME="$(terraform_output storage_bucket_name)"
 SCREENSHOT_API_PORT="$(terraform_output screenshot_api_port)"
+SCREENSHOT_API_REPOSITORY="$(terraform_output screenshot_api_repository)"
+SCREENSHOT_API_VERSION="$(terraform_output screenshot_api_version)"
 
 [[ "$IAP_SSH_ENABLED" == "true" ]] ||
   fail "enable_iap_ssh must be true to use configure.sh"
@@ -132,6 +134,8 @@ n8n_timezone: "${N8N_TIMEZONE}"
 n8n_encryption_key: "$(tr -d '\r\n' <"$KEY_FILE")"
 storage_bucket_name: "${STORAGE_BUCKET_NAME}"
 screenshot_api_port: ${SCREENSHOT_API_PORT}
+screenshot_api_repository: "${SCREENSHOT_API_REPOSITORY}"
+screenshot_api_version: "${SCREENSHOT_API_VERSION}"
 EOF
 
 ansible-galaxy collection install \

@@ -26,6 +26,14 @@ output "screenshot_api_port" {
   value = var.screenshot_api_port
 }
 
+output "screenshot_api_repository" {
+  value = var.screenshot_api_repository
+}
+
+output "screenshot_api_version" {
+  value = var.screenshot_api_version
+}
+
 output "screenshot_api_url" {
   value = "http://${google_compute_address.vm.address}:${var.screenshot_api_port}/screenshot"
 }

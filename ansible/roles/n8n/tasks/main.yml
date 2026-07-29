@@ -42,25 +42,14 @@
     group: root
     mode: "0644"
 
-- name: Build the screenshot API, pull the latest n8n image, and start the stack
+- name: Pull the latest n8n and Caddy images and start the stack
   community.docker.docker_compose_v2:
     project_src: /opt/n8n
     state: present
-    build: always
     pull: always
     remove_orphans: true
     wait: true
     wait_timeout: 180
-
-- name: Verify the screenshot API health endpoint
-  ansible.builtin.uri:
-    url: "http://127.0.0.1:{{ screenshot_api_port }}/health"
-    method: GET
-    status_code: 200
-  register: screenshot_api_health
-  retries: 12
-  delay: 5
-  until: screenshot_api_health.status == 200
 
 - name: Wait for public HTTPS
   ansible.builtin.uri:

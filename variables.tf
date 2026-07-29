@@ -268,6 +268,28 @@ variable "screenshot_api_port" {
   }
 }
 
+variable "screenshot_api_repository" {
+  description = "Public HTTPS Git repository cloned by Ansible for the screenshot API."
+  type        = string
+  default     = "https://github.com/carlosoliv/screenshot-api.git"
+
+  validation {
+    condition     = can(regex("^https://[^[:space:]\"']+\\.git$", var.screenshot_api_repository))
+    error_message = "screenshot_api_repository must be a public HTTPS Git URL ending in .git."
+  }
+}
+
+variable "screenshot_api_version" {
+  description = "Git branch, tag, or commit deployed for the screenshot API."
+  type        = string
+  default     = "main"
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._/-]+$", var.screenshot_api_version))
+    error_message = "screenshot_api_version may contain only letters, numbers, dots, underscores, slashes, and hyphens."
+  }
+}
+
 variable "screenshot_api_source_ranges" {
   description = "CIDRs allowed to access the screenshot API. Leave empty to keep the port closed."
   type        = list(string)

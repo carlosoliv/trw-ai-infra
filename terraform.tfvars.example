@@ -85,6 +85,8 @@ web_source_ranges = ["0.0.0.0/0"]
 
 # Ansible installs the screenshot API. Use [] to keep TCP/3333 closed to the
 # internet, or restrict access to the n8n VM and other trusted CIDRs.
+screenshot_api_repository    = "https://github.com/carlosoliv/screenshot-api.git"
+screenshot_api_version       = "main"
 screenshot_api_port          = 3333
 screenshot_api_source_ranges = ["0.0.0.0/0"]
 

@@ -5,36 +5,71 @@
       - storage_bucket_name | length >= 3
       - screenshot_api_port | int >= 1
       - screenshot_api_port | int <= 65535
-    fail_msg: "The storage bucket name and a valid screenshot API port are required."
+      - screenshot_api_repository is match('^https://')
+      - screenshot_api_version | length >= 1
+    fail_msg: "The bucket, port, public HTTPS repository, and Git version are required."
 
-- name: Create the screenshot API build directory
+- name: Install screenshot API operating-system packages
+  ansible.builtin.apt:
+    name:
+      - chromium
+      - fonts-liberation
+      - git
+      - nodejs
+      - npm
+      - python3-pip
+      - python3-venv
+      - sudo
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Install PM2
+  ansible.builtin.command:
+    cmd: npm install --global pm2
+    creates: /usr/local/bin/pm2
+
+- name: Find the Ansible operator home directory
+  ansible.builtin.command:
+    cmd: "getent passwd {{ ansible_user }}"
+  register: screenshot_api_account
+  changed_when: false
+
+- name: Set the screenshot API installation directory
+  ansible.builtin.set_fact:
+    screenshot_api_install_dir: "{{ screenshot_api_account.stdout.split(':')[5] }}/screenshot-api"
+
+- name: Clone the screenshot API repository
+  ansible.builtin.git:
+    repo: "{{ screenshot_api_repository }}"
+    dest: "{{ screenshot_api_install_dir }}"
+    version: "{{ screenshot_api_version }}"
+    force: true
+    update: true
+  become: false
+
+- name: Configure the screenshot API PM2 application
+  ansible.builtin.template:
+    src: ecosystem.config.cjs.j2
+    dest: "{{ screenshot_api_install_dir }}/ecosystem.config.cjs"
+    mode: "0644"
+  become: false
+
+- name: Ensure the screenshot API setup script is executable
   ansible.builtin.file:
-    path: /opt/screenshot-api
-    state: directory
-    owner: root
-    group: root
+    path: "{{ screenshot_api_install_dir }}/setup.sh"
     mode: "0755"
+  become: false
 
-- name: Install the screenshot API source
-  ansible.builtin.template:
-    src: app.py.j2
-    dest: /opt/screenshot-api/app.py
-    owner: root
-    group: root
-    mode: "0644"
+- name: Install and start the screenshot API
+  ansible.builtin.command:
+    cmd: ./setup.sh
+    chdir: "{{ screenshot_api_install_dir }}"
+  become: false
 
-- name: Install the screenshot API Python requirements
-  ansible.builtin.template:
-    src: requirements.txt.j2
-    dest: /opt/screenshot-api/requirements.txt
-    owner: root
-    group: root
-    mode: "0644"
-
-- name: Install the screenshot API container definition
-  ansible.builtin.template:
-    src: Dockerfile.j2
-    dest: /opt/screenshot-api/Dockerfile
-    owner: root
-    group: root
-    mode: "0644"
+- name: Wait for the screenshot API to accept connections
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: "{{ screenshot_api_port }}"
+    state: started
+    timeout: 120

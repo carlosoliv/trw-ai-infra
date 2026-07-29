@@ -1,0 +1,19 @@
+module.exports = {
+  apps: [{
+    name: "screenshot-api",
+    cwd: {{ screenshot_api_install_dir | to_json }},
+    script: {{ (screenshot_api_install_dir ~ "/venv/bin/uvicorn") | to_json }},
+    args: {{ ("app:app --host 0.0.0.0 --port " ~ screenshot_api_port ~ " --log-level debug") | to_json }},
+    exec_interpreter: "none",
+    autorestart: true,
+    error_file: "./logs/err.log",
+    out_file: "./logs/out.log",
+    log_date_format: "YYYY-MM-DD HH:mm:ss Z",
+    merge_logs: true,
+    env: {
+      BUCKET_NAME: {{ storage_bucket_name | to_json }},
+      CHROMIUM_PATH: "/usr/bin/chromium",
+      PYTHONUNBUFFERED: "1"
+    }
+  }]
+};

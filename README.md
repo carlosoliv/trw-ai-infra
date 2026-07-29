@@ -2,7 +2,7 @@
 
 A reusable deployment for running the latest n8n release and a Playwright screenshot service on a Debian 12 Compute Engine VM.
 
-Terraform creates the cloud infrastructure. Ansible configures the operating system and deploys n8n, the screenshot API, and Caddy with Docker Compose. Caddy obtains and renews the TLS certificate and proxies HTTPS traffic to n8n over a private Docker network.
+Terraform creates the cloud infrastructure. Ansible configures the operating system, deploys n8n and Caddy with Docker Compose, and installs the screenshot API from its public Git repository as a PM2-managed host service. Caddy obtains and renews the TLS certificate and proxies HTTPS traffic to n8n over a private Docker network.
 
 ## What it creates
 
@@ -20,10 +20,10 @@ Terraform creates the cloud infrastructure. Ansible configures the operating sys
 - one shielded Debian 12 VM with OS Login and the Ops Agent;
 - Docker Engine and Docker Compose;
 - the latest `docker.n8n.io/n8nio/n8n:latest` image;
-- a FastAPI, Playwright, and Chromium service that captures desktop and mobile screenshots; and
+- Chromium, Node.js, PM2, and the configured screenshot API Git revision; and
 - Caddy with automatic HTTPS.
 
-n8n port 5678 is not exposed publicly. Caddy reaches n8n through a private Docker network. The screenshot service is also reachable from n8n at `http://screenshot-api:3333`, while optional direct access uses the configured external port.
+n8n port 5678 is not exposed publicly. Caddy reaches n8n through a private Docker network. The screenshot service runs on the VM and is reachable from n8n through `host.docker.internal` at the configured port, while optional direct access uses the same port on the VM external IP.
 
 The project does not create an organization, billing account, Google Cloud project, domain, or DNS zone.
 
@@ -60,10 +60,10 @@ Edit `terraform.tfvars` and replace all placeholders. Important inputs include:
 - `project_id`;
 - `n8n_domain`;
 - `letsencrypt_email`;
-- `timezone`; and
+- `timezone`;
 - storage bucket visibility and retention;
 - external automation service-account roles;
-- screenshot API network access; and
+- screenshot API repository, Git branch/tag/commit, port, and network access; and
 - optional `ansible_operator_members`.
 
 Never put passwords, API keys, access tokens, private keys, or `N8N_ENCRYPTION_KEY` in this file.
@@ -136,14 +136,15 @@ The configuration runner:
 3. creates the first n8n encryption-key secret version when none exists;
 4. connects using IAP and OS Login;
 5. installs the required Ansible collection;
-6. installs Docker and builds the Chromium screenshot API image;
-7. deploys n8n, the screenshot API, and Caddy;
-8. verifies the screenshot API health endpoint; and
-9. verifies the public n8n HTTPS endpoint.
+6. installs Docker, Chromium, Node.js, and PM2;
+7. clones the configured screenshot API Git revision, renders its PM2 configuration, and runs its `setup.sh`;
+8. verifies that the screenshot API port is accepting connections;
+9. deploys n8n and Caddy; and
+10. verifies the public n8n HTTPS endpoint.
 
 It never places the encryption key on the command line or in Terraform state. A temporary local variables file is created with owner-only permissions and deleted on exit. The VM copy is stored in `/opt/n8n/.env` with mode `0600`.
 
-Running `./configure.sh` again is safe. It always pulls `n8n:latest`, rebuilds the screenshot API image from the repository-managed source, and reconciles the full Compose stack.
+Running `./configure.sh` again is safe. It always pulls `n8n:latest`, updates the screenshot API checkout to the configured Git revision, reruns its setup script, and reconciles the Compose stack.
 
 ## Why the encryption key matters
 
@@ -155,7 +156,7 @@ This deployment stores a stable key in Google Secret Manager and reuses it for f
 
 - HTTP and HTTPS are public for certificate issuance and application traffic.
 - Port 5678 is private to the Docker network.
-- TCP/3333 exposes the screenshot API without application-level authentication, matching the reference system. Set `screenshot_api_source_ranges = []` to keep it private to Docker, or restrict it to trusted CIDRs.
+- TCP/3333 exposes the screenshot API without application-level authentication, matching the reference system. Set `screenshot_api_source_ranges = []` to keep external access closed while retaining access from n8n on the VM, or restrict it to trusted CIDRs.
 - IAP SSH is enabled by default from `35.235.240.0/20`.
 - Direct public SSH remains disabled while `ssh_source_ranges` is empty.
 - OS Login replaces project-wide metadata SSH keys.
@@ -164,12 +165,14 @@ The account applying Terraform often already has enough access. For a dedicated 
 
 ## Screenshot API
 
-The screenshot API accepts one to ten public HTTP or HTTPS URLs. For each URL, it captures a 1440×900 desktop rendering and a 390×844 mobile rendering, uploads both PNG files to the automation bucket, removes the VM-local temporary files, and returns their Cloud Storage URLs.
+Ansible clones the repository configured by `screenshot_api_repository`, checks out `screenshot_api_version`, replaces `ecosystem.config.cjs` with deployment-specific paths, bucket name, Chromium path, and port, and then runs the repository's `setup.sh`.
 
-From an n8n HTTP Request node, use the private Compose address:
+The API accepts a list of URLs. For each URL, it captures a 1440×900 desktop rendering and a 390×844 mobile rendering, uploads both PNG files to the automation bucket, removes the VM-local temporary files, and returns their Cloud Storage URLs.
+
+From an n8n HTTP Request node, use the VM host gateway and the configured port:
 
 ```text
-POST http://screenshot-api:3333/screenshot
+POST http://host.docker.internal:3333/screenshot
 Content-Type: application/json
 ```
 
@@ -192,7 +195,7 @@ curl --fail-with-body \
   --data '{"urls":["https://example.com"]}'
 ```
 
-The service uses the VM-attached Google service account through Application Default Credentials; it does not need a JSON key. Private, loopback, link-local, reserved, and metadata-server destinations are blocked to reduce SSRF risk. Requests are capped at ten URLs and two concurrent capture jobs.
+The service uses the VM-attached Google service account through Application Default Credentials; it does not need a JSON key. URL validation, request limits, concurrency, and error handling are defined by the selected screenshot API repository revision.
 
 The returned `storage.googleapis.com` links are directly viewable only while `storage_bucket_public_read = true`. If the bucket is private, callers need authenticated object access or a separate signed-URL implementation.
 
@@ -216,8 +219,9 @@ On the VM:
 cd /opt/n8n
 sudo docker compose ps
 sudo docker compose logs -f n8n
-sudo docker compose logs -f screenshot-api
 sudo docker compose logs -f caddy
+pm2 status
+pm2 logs screenshot-api
 ```
 
 ## Data and recovery
