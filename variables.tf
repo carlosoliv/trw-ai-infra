@@ -100,6 +100,22 @@ variable "storage_bucket_soft_delete_retention_seconds" {
   }
 }
 
+variable "storage_bucket_delete_objects_after_days" {
+  description = "Delete live bucket objects after this many days. Null disables lifecycle deletion."
+  type        = number
+  default     = 2
+  nullable    = true
+
+  validation {
+    condition = (
+      var.storage_bucket_delete_objects_after_days == null
+      ? true
+      : var.storage_bucket_delete_objects_after_days >= 1 && floor(var.storage_bucket_delete_objects_after_days) == var.storage_bucket_delete_objects_after_days
+    )
+    error_message = "storage_bucket_delete_objects_after_days must be null or a positive whole number."
+  }
+}
+
 variable "automation_service_account_roles" {
   description = "Project IAM roles granted to the external automation service account."
   type        = set(string)
@@ -111,6 +127,75 @@ variable "automation_service_account_roles" {
       can(regex("^roles/[A-Za-z0-9_.]+$", role))
     ])
     error_message = "Every automation_service_account_roles entry must be a predefined roles/... IAM role."
+  }
+}
+
+variable "create_maps_api_key" {
+  description = "Create a Maps Platform API key with API and server-IP restrictions."
+  type        = bool
+  default     = true
+}
+
+variable "maps_api_key_api_targets" {
+  description = "Google API services the generated Maps Platform API key may call."
+  type        = set(string)
+  default = [
+    "addressvalidation.googleapis.com",
+    "aerialview.googleapis.com",
+    "airquality.googleapis.com",
+    "areainsights.googleapis.com",
+    "directions-backend.googleapis.com",
+    "distance-matrix-backend.googleapis.com",
+    "elevation-backend.googleapis.com",
+    "geocoding-backend.googleapis.com",
+    "geolocation.googleapis.com",
+    "maps-android-backend.googleapis.com",
+    "maps-backend.googleapis.com",
+    "maps-embed-backend.googleapis.com",
+    "maps-ios-backend.googleapis.com",
+    "mapmanagement.googleapis.com",
+    "mapsandroid.googleapis.com",
+    "mapsios.googleapis.com",
+    "mapsplatformdatasets.googleapis.com",
+    "mapstools.googleapis.com",
+    "navigationsdk.googleapis.com",
+    "placewidgets.googleapis.com",
+    "places-backend.googleapis.com",
+    "places.googleapis.com",
+    "pollen.googleapis.com",
+    "roads.googleapis.com",
+    "routeoptimization.googleapis.com",
+    "routes.googleapis.com",
+    "solar.googleapis.com",
+    "static-maps-backend.googleapis.com",
+    "street-view-image-backend.googleapis.com",
+    "streetviewpublish.googleapis.com",
+    "tile.googleapis.com",
+    "timezone-backend.googleapis.com",
+    "weather.googleapis.com",
+  ]
+
+  validation {
+    condition = length(var.maps_api_key_api_targets) > 0 && alltrue([
+      for service in var.maps_api_key_api_targets :
+      can(regex("^[a-z0-9-]+(\\.[a-z0-9-]+)*\\.googleapis\\.com$", service))
+    ])
+    error_message = "maps_api_key_api_targets must contain at least one valid googleapis.com service name."
+  }
+}
+
+variable "maps_api_key_server_allowed_ips" {
+  description = "Caller IP addresses/CIDRs allowed to use the Maps key. Null restricts it to the reserved VM IP; an empty list removes the server-IP restriction."
+  type        = list(string)
+  default     = null
+  nullable    = true
+
+  validation {
+    condition = alltrue([
+      for ip in coalesce(var.maps_api_key_server_allowed_ips, []) :
+      can(cidrhost(ip, 0)) || can(cidrhost("${ip}/32", 0))
+    ])
+    error_message = "Every maps_api_key_server_allowed_ips entry must be a valid IP address or CIDR."
   }
 }
 
@@ -291,9 +376,9 @@ variable "screenshot_api_version" {
 }
 
 variable "screenshot_api_source_ranges" {
-  description = "CIDRs allowed to access the screenshot API. Leave empty to keep the port closed."
+  description = "Additional CIDRs allowed to access the screenshot API."
   type        = list(string)
-  default     = ["0.0.0.0/0"]
+  default     = []
 
   validation {
     condition     = alltrue([for cidr in var.screenshot_api_source_ranges : can(cidrnetmask(cidr))])
@@ -301,10 +386,16 @@ variable "screenshot_api_source_ranges" {
   }
 }
 
+variable "screenshot_api_allow_vm_public_ip" {
+  description = "Allow the VM's own reserved public IP to reach the screenshot API, matching the reference firewall."
+  type        = bool
+  default     = true
+}
+
 variable "snapshot_start_time" {
   description = "Daily snapshot start time in UTC using HH:00 format."
   type        = string
-  default     = "04:00"
+  default     = "01:00"
 
   validation {
     condition     = can(regex("^([01][0-9]|2[0-3]):00$", var.snapshot_start_time))

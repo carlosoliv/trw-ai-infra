@@ -12,9 +12,10 @@ Terraform creates the cloud infrastructure. Ansible configures the operating sys
 - configurable public TCP/3333 access for the screenshot API;
 - optional direct SSH and private SSH through Google Cloud IAP;
 - one reserved external IP;
-- one public-read Cloud Storage automation bucket with seven-day soft delete;
+- one public-read Cloud Storage automation bucket with two-day object lifecycle deletion and seven-day soft delete;
 - one dedicated VM service account with storage object-admin access;
 - one external automation service account with configurable project roles;
+- one IP- and API-restricted Maps Platform API key;
 - one balanced persistent boot disk with daily snapshots;
 - one Secret Manager secret container for the n8n encryption key;
 - one shielded Debian 12 VM with OS Login and the Ops Agent;
@@ -61,14 +62,15 @@ Edit `terraform.tfvars` and replace all placeholders. Important inputs include:
 - `n8n_domain`;
 - `letsencrypt_email`;
 - `timezone`;
-- storage bucket visibility and retention;
+- storage bucket visibility, lifecycle deletion, and soft-delete retention;
 - external automation service-account roles;
+- Maps API-key creation, allowed caller IPs, and API targets;
 - screenshot API repository, Git branch/tag/commit, port, and network access; and
 - optional `ansible_operator_members`.
 
-Never put passwords, API keys, access tokens, private keys, or `N8N_ENCRYPTION_KEY` in this file.
+Never put passwords, existing API keys, access tokens, private keys, or `N8N_ENCRYPTION_KEY` in this file. Terraform creates a new Maps Platform key for each deployment when `create_maps_api_key` is true.
 
-The `additional_services` list contains the non-core APIs enabled by the reference stack, including Vertex AI and Vision AI. Terraform always enables the APIs required by this deployment, including Compute Engine, IAP, IAM, Logging, Monitoring, OS Config, OS Login, Secret Manager, Service Usage, and Cloud Storage.
+The `additional_services` list contains the non-core APIs enabled by the reference stack, including Vertex AI and Vision AI. Terraform always enables the APIs required by this deployment, including API Keys, Compute Engine, IAP, IAM, Logging, Monitoring, OS Config, OS Login, Secret Manager, Service Usage, and Cloud Storage.
 
 The reference infrastructure has two intentionally broad settings:
 
@@ -111,6 +113,18 @@ gcloud iam service-accounts keys create /secure/path/automation-key.json \
 ```
 
 Treat that file as a password, rotate it, and never commit it. If an organization policy blocks key creation, do not disable the policy casually; use a keyless authentication method or involve the organization administrator.
+
+## Maps Platform API key
+
+Terraform creates a fresh Maps Platform key instead of copying the reference account's key. It is restricted to the configured API targets and, by default, to the VM's reserved external IP. Set `maps_api_key_server_allowed_ips` to the real caller IPs/CIDRs if the key will be used elsewhere, or disable creation when Maps Platform is not needed.
+
+Retrieve the generated value only when an application needs it:
+
+```bash
+terraform output -raw maps_api_key
+```
+
+The value is marked sensitive and is never written to source files, but it is stored in Terraform state. Protect and back up the state as secret-bearing data.
 
 ## Configure DNS
 
@@ -156,7 +170,7 @@ This deployment stores a stable key in Google Secret Manager and reuses it for f
 
 - HTTP and HTTPS are public for certificate issuance and application traffic.
 - Port 5678 is private to the Docker network.
-- TCP/3333 exposes the screenshot API without application-level authentication, matching the reference system. Set `screenshot_api_source_ranges = []` to keep external access closed while retaining access from n8n on the VM, or restrict it to trusted CIDRs.
+- TCP/3333 has no application-level authentication. The reference firewall allows only the VM's reserved public IP; this is reproduced by `screenshot_api_allow_vm_public_ip = true`. n8n uses the private host gateway and does not require public ingress. Add trusted CIDRs with `screenshot_api_source_ranges`, or set the boolean to false and leave the list empty to create no port-3333 firewall rule.
 - IAP SSH is enabled by default from `35.235.240.0/20`.
 - Direct public SSH remains disabled while `ssh_source_ranges` is empty.
 - OS Login replaces project-wide metadata SSH keys.
@@ -228,8 +242,8 @@ pm2 logs screenshot-api
 
 The n8n data and Caddy certificate state are Docker volumes on the persistent boot disk. The disk has a daily snapshot policy and is not automatically deleted with the VM.
 
-Deleted bucket objects remain recoverable through Cloud Storage soft delete for seven days by default. Soft delete is not a backup; use object versioning or a separate backup location when object history matters.
+Bucket objects become eligible for lifecycle deletion after two days by default. Deleted objects then remain recoverable through Cloud Storage soft delete for seven days. Set `storage_bucket_delete_objects_after_days = null` to keep live objects indefinitely. Lifecycle processing is asynchronous, and soft delete is not a backup; use object versioning or a separate backup location when object history matters.
 
 For important production workflows, additionally implement application-aware n8n/database backups. Disk snapshots alone do not guarantee a transaction-consistent database backup.
 
-Terraform state is local by default and ignored by Git. It still contains infrastructure identifiers, so store it securely or configure an encrypted remote backend for team use.
+Terraform state is local by default and ignored by Git. It contains infrastructure identifiers and the generated Maps API key, so store it securely or configure an encrypted remote backend for team use.

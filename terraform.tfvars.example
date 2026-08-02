@@ -20,10 +20,56 @@ storage_bucket_storage_class = "STANDARD"
 storage_bucket_public_read                   = true
 storage_bucket_soft_delete_retention_seconds = 604800
 
+# Live objects are deleted after two days, then remain recoverable through the
+# seven-day soft-delete policy above. Set null to keep objects indefinitely.
+storage_bucket_delete_objects_after_days = 2
+
 # WARNING: roles/owner matches the reference infrastructure but grants this
 # external automation identity complete project control. Replace it with the
 # smallest roles the integration actually needs whenever possible.
 automation_service_account_roles = ["roles/owner"]
+
+# Terraform creates a new API key; no existing key value belongs in this file.
+# Null restricts use to the VM's reserved external IP. Provide caller IPs/CIDRs
+# only if another server must call these APIs, or set create_maps_api_key=false
+# when the deployment does not use Google Maps Platform.
+create_maps_api_key               = true
+maps_api_key_server_allowed_ips   = null
+maps_api_key_api_targets = [
+  "addressvalidation.googleapis.com",
+  "aerialview.googleapis.com",
+  "airquality.googleapis.com",
+  "areainsights.googleapis.com",
+  "directions-backend.googleapis.com",
+  "distance-matrix-backend.googleapis.com",
+  "elevation-backend.googleapis.com",
+  "geocoding-backend.googleapis.com",
+  "geolocation.googleapis.com",
+  "maps-android-backend.googleapis.com",
+  "maps-backend.googleapis.com",
+  "maps-embed-backend.googleapis.com",
+  "maps-ios-backend.googleapis.com",
+  "mapmanagement.googleapis.com",
+  "mapsandroid.googleapis.com",
+  "mapsios.googleapis.com",
+  "mapsplatformdatasets.googleapis.com",
+  "mapstools.googleapis.com",
+  "navigationsdk.googleapis.com",
+  "placewidgets.googleapis.com",
+  "places-backend.googleapis.com",
+  "places.googleapis.com",
+  "pollen.googleapis.com",
+  "roads.googleapis.com",
+  "routeoptimization.googleapis.com",
+  "routes.googleapis.com",
+  "solar.googleapis.com",
+  "static-maps-backend.googleapis.com",
+  "street-view-image-backend.googleapis.com",
+  "streetviewpublish.googleapis.com",
+  "tile.googleapis.com",
+  "timezone-backend.googleapis.com",
+  "weather.googleapis.com",
+]
 
 # Ansible connects over IAP and OS Login; no public SSH port is required.
 enable_iap_ssh = true
@@ -83,12 +129,14 @@ ssh_source_ranges = []
 
 web_source_ranges = ["0.0.0.0/0"]
 
-# Ansible installs the screenshot API. Use [] to keep TCP/3333 closed to the
-# internet, or restrict access to the n8n VM and other trusted CIDRs.
-screenshot_api_repository    = "https://github.com/carlosoliv/screenshot-api.git"
-screenshot_api_version       = "main"
-screenshot_api_port          = 3333
-screenshot_api_source_ranges = ["0.0.0.0/0"]
+# Ansible installs the screenshot API. By default, the firewall matches the
+# reference stack by allowing only the VM's reserved public IP. Add trusted
+# external CIDRs only when direct access is required.
+screenshot_api_repository       = "https://github.com/carlosoliv/screenshot-api.git"
+screenshot_api_version          = "main"
+screenshot_api_port             = 3333
+screenshot_api_allow_vm_public_ip = true
+screenshot_api_source_ranges    = []
 
-snapshot_start_time     = "04:00"
+snapshot_start_time     = "01:00"
 snapshot_retention_days = 14

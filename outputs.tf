@@ -46,6 +46,16 @@ output "automation_service_account_email" {
   value = google_service_account.automation.email
 }
 
+output "maps_api_key_id" {
+  value = try(google_apikeys_key.maps_platform[0].id, null)
+}
+
+output "maps_api_key" {
+  description = "Generated Maps Platform API key. Store it securely and do not commit it."
+  value       = try(google_apikeys_key.maps_platform[0].key_string, null)
+  sensitive   = true
+}
+
 output "n8n_domain" {
   value = var.n8n_domain
 }

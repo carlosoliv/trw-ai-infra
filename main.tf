@@ -25,6 +25,7 @@ locals {
   )
 
   core_services = toset([
+    "apikeys.googleapis.com",
     "compute.googleapis.com",
     "iam.googleapis.com",
     "iap.googleapis.com",
@@ -38,6 +39,17 @@ locals {
   ])
 
   required_services = setunion(local.core_services, var.additional_services)
+
+  screenshot_api_ingress_source_ranges = distinct(concat(
+    var.screenshot_api_source_ranges,
+    var.screenshot_api_allow_vm_public_ip ? ["${google_compute_address.vm.address}/32"] : [],
+  ))
+
+  maps_api_key_server_allowed_ips = (
+    var.maps_api_key_server_allowed_ips == null
+    ? [google_compute_address.vm.address]
+    : var.maps_api_key_server_allowed_ips
+  )
 
   vm_iam_roles = toset([
     "roles/logging.logWriter",
@@ -95,6 +107,20 @@ resource "google_storage_bucket" "automation" {
 
   versioning {
     enabled = false
+  }
+
+  dynamic "lifecycle_rule" {
+    for_each = var.storage_bucket_delete_objects_after_days == null ? [] : [var.storage_bucket_delete_objects_after_days]
+
+    content {
+      action {
+        type = "Delete"
+      }
+
+      condition {
+        age = lifecycle_rule.value
+      }
+    }
   }
 
   dynamic "soft_delete_policy" {
@@ -175,13 +201,13 @@ resource "google_compute_firewall" "web" {
 }
 
 resource "google_compute_firewall" "screenshot_api" {
-  count = length(var.screenshot_api_source_ranges) == 0 ? 0 : 1
+  count = var.screenshot_api_allow_vm_public_ip || length(var.screenshot_api_source_ranges) > 0 ? 1 : 0
 
   project       = var.project_id
   name          = "${var.name_prefix}-allow-screenshot-api"
   network       = google_compute_network.main.id
   direction     = "INGRESS"
-  source_ranges = var.screenshot_api_source_ranges
+  source_ranges = local.screenshot_api_ingress_source_ranges
   target_tags   = [local.screenshot_api_tag]
 
   allow {
@@ -230,6 +256,34 @@ resource "google_compute_address" "vm" {
   network_tier = "PREMIUM"
 
   depends_on = [google_project_service.required["compute.googleapis.com"]]
+}
+
+resource "google_apikeys_key" "maps_platform" {
+  count = var.create_maps_api_key ? 1 : 0
+
+  project      = var.project_id
+  name         = "${var.name_prefix}-maps-platform"
+  display_name = "${var.name_prefix} Maps Platform API key"
+
+  restrictions {
+    dynamic "api_targets" {
+      for_each = var.maps_api_key_api_targets
+
+      content {
+        service = api_targets.value
+      }
+    }
+
+    dynamic "server_key_restrictions" {
+      for_each = length(local.maps_api_key_server_allowed_ips) == 0 ? [] : [1]
+
+      content {
+        allowed_ips = local.maps_api_key_server_allowed_ips
+      }
+    }
+  }
+
+  depends_on = [google_project_service.required["apikeys.googleapis.com"]]
 }
 
 resource "google_service_account" "vm" {
