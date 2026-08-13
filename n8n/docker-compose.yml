@@ -1,0 +1,27 @@
+services:
+  n8n:
+    image: n8nio/n8n:latest
+    restart: unless-stopped
+
+    ports:
+      - "127.0.0.1:8000:5678"
+
+    environment:
+      - N8N_HOST=n8n.realresultsagency.com
+      - N8N_PROTOCOL=https
+      - N8N_PORT=5678
+      - N8N_EDITOR_BASE_URL=https://n8n.realresultsagency.com/
+      - WEBHOOK_URL=https://n8n.realresultsagency.com/
+      - TZ=Europe/London
+      - GENERIC_TIMEZONE=Europe/London
+      - N8N_SECURE_COOKIE=true
+      - N8N_PROXY_HOPS=1
+      - N8N_LOG_LEVEL=debug
+      - NODE_OPTIONS=--trace-uncaught --trace-warnings
+      - EXECUTIONS_DATA_SAVE_ON_PROGRESS=true
+
+    volumes:
+      - n8n_data:/home/node/.n8n
+
+volumes:
+  n8n_data:
