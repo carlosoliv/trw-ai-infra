@@ -27,8 +27,27 @@ fi
 
 grep -q "REPLACE-WITH" "$VARS_FILE" && fail "replace every placeholder in terraform.tfvars"
 
-if grep -Eiq '(private[_-]?key|client[_-]?secret|access[_-]?token|api[_-]?key|credentials[[:space:]]*=)' "$VARS_FILE"; then
-  fail "credential-like data found in terraform.tfvars; authenticate through ADC or environment variables"
+CREDENTIAL_KEY=""
+if ! CREDENTIAL_KEY="$(
+  awk -F= '
+    /^[[:space:]]*#/ { next }
+    /^[[:space:]]*[A-Za-z_][A-Za-z0-9_-]*[[:space:]]*=/ {
+      key = tolower($1)
+      gsub(/[[:space:]]/, "", key)
+      safe_api_key_setting = key == "create_maps_api_key" || key == "maps_api_key_server_allowed_ips" || key == "maps_api_key_api_targets"
+
+      if (!safe_api_key_setting && key ~ /(private[_-]?key|client[_-]?secret|access[_-]?token|api[_-]?key|credentials)/) {
+        print key
+        exit
+      }
+    }
+' "$VARS_FILE"
+)"; then
+  fail "could not scan terraform.tfvars for credential-like assignments"
+fi
+
+if [[ -n "$CREDENTIAL_KEY" ]]; then
+  fail "credential-like variable '$CREDENTIAL_KEY' found in terraform.tfvars; authenticate through ADC or environment variables"
 fi
 
 if [[ -n "${GOOGLE_APPLICATION_CREDENTIALS:-}" ]]; then

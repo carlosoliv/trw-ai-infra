@@ -15,6 +15,15 @@ provider "google" {
   zone    = var.zone
 }
 
+provider "google" {
+  alias                 = "quota_project"
+  project               = var.project_id
+  region                = var.region
+  zone                  = var.zone
+  billing_project       = var.project_id
+  user_project_override = true
+}
+
 locals {
   vm_name            = "${var.name_prefix}-vm"
   vm_tag             = "${var.name_prefix}-vm"
@@ -259,7 +268,8 @@ resource "google_compute_address" "vm" {
 }
 
 resource "google_apikeys_key" "maps_platform" {
-  count = var.create_maps_api_key ? 1 : 0
+  provider = google.quota_project
+  count    = var.create_maps_api_key ? 1 : 0
 
   project      = var.project_id
   name         = "${var.name_prefix}-maps-platform"
